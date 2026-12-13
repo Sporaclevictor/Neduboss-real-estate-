@@ -1,13 +1,20 @@
 rules_version = '2';
+// NEDUBOSS REAL ESTATE – Firestore security rules.
+// Paste into: Firebase console → Firestore Database → Rules → Publish.
+//
+// Summary
+//  • Everything is DENIED unless a rule below allows it.
+//  • Visitors can only READ published listings, posts, reviews, site settings and your active bank accounts.
+//  • Visitors can only CREATE enquiries, inspection bookings, payment notices and newsletter signups –
+//    with strict field lists, types and length limits. They can never read, edit or delete any of them.
+//  • Only users whose UID exists in the "admins" collection (created by hand in the console) can write content
+//    and read customer data. Nobody can make themselves an admin from the website.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function isAdmin() {
       return request.auth != null
-        && (
-          request.auth.uid == "JpE3qV0KxKQQ3PW8aDNOtgnaoav1"
-          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-        );
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
     function txt(v, max) { return v is string && v.size() <= max; }
     function cleanCreate(d, allowed, required) {
@@ -19,14 +26,14 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    // ---------- Public content ----------
+    // ---------- Public content (read-only for visitors) ----------
     match /properties/{id}   { allow read: if resource.data.published == true || isAdmin(); allow write: if isAdmin(); }
     match /posts/{id}        { allow read: if resource.data.published == true || isAdmin(); allow write: if isAdmin(); }
     match /testimonials/{id} { allow read: if resource.data.published == true || isAdmin(); allow write: if isAdmin(); }
     match /accounts/{id}     { allow read: if resource.data.active == true || isAdmin(); allow write: if isAdmin(); }
     match /settings/{id}     { allow read: if true; allow write: if isAdmin(); }
 
-    // ---------- Lead capture ----------
+    // ---------- Lead capture (visitors can only CREATE, with strict validation) ----------
     match /leads/{id} {
       allow create: if cleanCreate(request.resource.data,
           ['type','name','phone','email','message','propertyId','propertyTitle','status','page','createdAt'],
@@ -88,6 +95,7 @@ service cloud.firestore {
       allow read, update, delete: if isAdmin();
     }
 
+    // Anything not listed above is blocked.
     match /{document=**} { allow read, write: if false; }
   }
 }
