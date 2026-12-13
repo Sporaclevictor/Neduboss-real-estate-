@@ -1,20 +1,101 @@
 rules_version = '2';
+// NEDUBOSS REAL ESTATE – Firestore security rules.
+// Paste into: Firebase console → Firestore Database → Rules → Publish.
+//
+// Summary
+//  • Everything is DENIED unless a rule below allows it.
+//  • Visitors can only READ published listings, posts, reviews, site settings and your active bank accounts.
+//  • Visitors can only CREATE enquiries, inspection bookings, payment notices and newsletter signups –
+//    with strict field lists, types and length limits. They can never read, edit or delete any of them.
+//  • Only users whose UID exists in the "admins" collection (created by hand in the console) can write content
+//    and read customer data. Nobody can make themselves an admin from the website.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /listings/{listingId} {
-      allow read: if true;
-      allow create, update, delete: if request.auth != null;
+
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
-    match /enquiries/{docId} {
-      allow read, delete: if request.auth != null;
-      allow create: if true;
+    function txt(v, max) { return v is string && v.size() <= max; }
+    function cleanCreate(d, allowed, required) {
+      return d.keys().hasOnly(allowed) && d.keys().hasAll(required) && d.createdAt is number;
     }
-    match /bookings/{docId} {
-      allow read, delete: if request.auth != null;
-      allow create: if true;
+
+    match /admins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
     }
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+    // ---------- Public content (read-only for visitors) ----------
+    match /properties/{id}   { allow read: if resource.data.published == true || isAdmin(); allow write: if isAdmin(); }
+    match /posts/{id}        { allow read: if resource.data.published == true || isAdmin(); allow write: if isAdmin(); }
+    match /testimonials/{id} { allow read: if resource.data.published == true || isAdmin(); allow write: if isAdmin(); }
+    match /accounts/{id}     { allow read: if resource.data.active == true || isAdmin(); allow write: if isAdmin(); }
+    match /settings/{id}     { allow read: if true; allow write: if isAdmin(); }
+
+    // ---------- Lead capture (visitors can only CREATE, with strict validation) ----------
+    match /leads/{id} {
+      allow create: if cleanCreate(request.resource.data,
+          ['type','name','phone','email','message','propertyId','propertyTitle','status','page','createdAt'],
+          ['name','phone','status','createdAt'])
+        && txt(request.resource.data.name, 120) && request.resource.data.name.size() > 0
+        && txt(request.resource.data.phone, 20)
+        && txt(request.resource.data.get('email', ''), 200)
+        && txt(request.resource.data.get('message', ''), 2000)
+        && txt(request.resource.data.get('propertyId', ''), 60)
+        && txt(request.resource.data.get('propertyTitle', ''), 200)
+        && txt(request.resource.data.get('page', ''), 200)
+        && txt(request.resource.data.get('type', ''), 30)
+        && request.resource.data.status == 'new';
+      allow read, update, delete: if isAdmin();
     }
+
+    match /inspections/{id} {
+      allow create: if cleanCreate(request.resource.data,
+          ['name','phone','date','time','people','kind','note','propertyId','propertyTitle','status','ref','createdAt'],
+          ['name','phone','date','time','status','createdAt'])
+        && txt(request.resource.data.name, 120) && request.resource.data.name.size() > 0
+        && txt(request.resource.data.phone, 20)
+        && txt(request.resource.data.date, 10) && txt(request.resource.data.time, 5)
+        && txt(request.resource.data.get('people', ''), 5)
+        && txt(request.resource.data.get('kind', ''), 40)
+        && txt(request.resource.data.get('note', ''), 1000)
+        && txt(request.resource.data.get('propertyId', ''), 60)
+        && txt(request.resource.data.get('propertyTitle', ''), 200)
+        && txt(request.resource.data.get('ref', ''), 30)
+        && request.resource.data.status == 'pending';
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /payments/{id} {
+      allow create: if cleanCreate(request.resource.data,
+          ['ref','name','phone','amount','purpose','sender','paidOn','receiptUrl','propertyId','propertyTitle','status','createdAt'],
+          ['ref','name','phone','amount','status','createdAt'])
+        && txt(request.resource.data.ref, 30)
+        && txt(request.resource.data.name, 120) && request.resource.data.name.size() > 0
+        && txt(request.resource.data.phone, 20)
+        && request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount < 100000000000
+        && txt(request.resource.data.get('purpose', ''), 60)
+        && txt(request.resource.data.get('sender', ''), 120)
+        && txt(request.resource.data.get('paidOn', ''), 10)
+        && txt(request.resource.data.get('propertyId', ''), 60)
+        && txt(request.resource.data.get('propertyTitle', ''), 200)
+        && (request.resource.data.get('receiptUrl', '') == ''
+            || (txt(request.resource.data.receiptUrl, 500)
+                && request.resource.data.receiptUrl.matches('^https://(res\\.cloudinary\\.com|firebasestorage\\.googleapis\\.com)/.*')))
+        && request.resource.data.status == 'pending';
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /subscribers/{id} {
+      allow create: if cleanCreate(request.resource.data, ['email','whatsapp','createdAt'], ['email','createdAt'])
+        && txt(request.resource.data.email, 200)
+        && request.resource.data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && txt(request.resource.data.get('whatsapp', ''), 20);
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Anything not listed above is blocked.
+    match /{document=**} { allow read, write: if false; }
   }
 }
