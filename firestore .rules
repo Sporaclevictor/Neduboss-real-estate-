@@ -75,4 +75,19 @@ service cloud.firestore {
         && txt(request.resource.data.get('propertyTitle', ''), 200)
         && (request.resource.data.get('receiptUrl', '') == ''
             || (txt(request.resource.data.receiptUrl, 500)
-                && request.resource.data.receiptUrl.matches('^https://(res\\.cloudinary\\.com
+                && request.resource.data.receiptUrl.matches('^https://(res\\.cloudinary\\.com|firebasestorage\\.googleapis\\.com)/.*')))
+        && request.resource.data.status == 'pending';
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /subscribers/{id} {
+      allow create: if cleanCreate(request.resource.data, ['email','whatsapp','createdAt'], ['email','createdAt'])
+        && txt(request.resource.data.email, 200)
+        && request.resource.data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && txt(request.resource.data.get('whatsapp', ''), 20);
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
